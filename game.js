@@ -771,7 +771,6 @@ function renderSlotSettings() {
     title.textContent = `SLOT ${index + 1}`;
     const select = document.createElement("select");
     select.dataset.slot = `${index}`;
-    select.disabled = index < 3;
     for (const kind of kinds) {
       const option = document.createElement("option");
       option.value = kind;
@@ -786,7 +785,6 @@ function renderSlotSettings() {
 
 $("#save-settings-button").addEventListener("click", () => {
   profile.slotKinds = [...document.querySelectorAll(".slot-setting select")].map((select) => select.value);
-  profile.slotKinds[0] = profile.slotKinds[1] = profile.slotKinds[2] = "any";
   saveProfile();
   showToast("QUICK-SLOT LAYOUT SAVED");
 });
