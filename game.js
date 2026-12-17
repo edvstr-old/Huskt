@@ -3,7 +3,7 @@ import * as THREE from "three";
 const $ = (selector) => document.querySelector(selector);
 const sceneCanvas = $("#world");
 const renderer = new THREE.WebGLRenderer({ canvas: sceneCanvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -19,6 +19,7 @@ scene.add(camera);
 const world = { size: 100, half: 50 };
 const clock = new THREE.Clock();
 const raycaster = new THREE.Raycaster();
+const projectileRaycaster = new THREE.Raycaster();
 const center = new THREE.Vector2(0, 0);
 const usersKey = "huskt.local.users.v1";
 const saveKeyPrefix = "huskt.local.profile.";
@@ -96,12 +97,15 @@ const worldContainers = [];
 const extractionGroups = [];
 const colliders = [];
 const placedTraps = [];
+const projectiles = [];
+const containerLabelTextures = new Map();
 let currentContainer = null;
 let searchTimer = 0;
 let searchOrigin = null;
 let raidTime = 20 * 60;
 let extractTime = 0;
 let extracting = false;
+let hudRefreshTimer = 0;
 let toastTimeout = 0;
 let gameOver = false;
 let raidActive = false;
@@ -827,9 +831,88 @@ sun.shadow.camera.top = 55;
 sun.shadow.camera.bottom = -55;
 scene.add(sun);
 
+function createSurfaceTexture(kind, repeatX, repeatY) {
+  const palettes = {
+    ground: { base: "#637054", dark: "#354331", light: "#929570" },
+    wood: { base: "#d0b38b", dark: "#5e432d", light: "#f0d7a8" },
+    metal: { base: "#c5cabb", dark: "#566057", light: "#edf0de" },
+    fabric: { base: "#c4bba3", dark: "#635a49", light: "#e9dfc8" },
+    concrete: { base: "#d2d0c0", dark: "#6d7365", light: "#f2edde" },
+  };
+  const palette = palettes[kind];
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Could not create procedural surface texture.");
+  context.fillStyle = palette.base;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+
+  let seed = kind.length * 7919;
+  const random = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const markCount = kind === "ground" ? 1100 : 520;
+  for (let index = 0; index < markCount; index += 1) {
+    const size = kind === "wood" ? 1 + random() * 18 : 1 + random() * 4;
+    context.globalAlpha = 0.08 + random() * 0.22;
+    context.fillStyle = random() < 0.55 ? palette.dark : palette.light;
+    if (kind === "concrete" && index % 4 === 0) {
+      context.beginPath();
+      context.ellipse(random() * 256, random() * 256, 2 + random() * 12, 1 + random() * 7, random(), 0, Math.PI * 2);
+      context.fill();
+    } else {
+      context.fillRect(random() * 256, random() * 256, size, kind === "wood" ? 1 + random() * 2 : size);
+    }
+  }
+  if (kind === "metal") {
+    for (let index = 0; index < 36; index += 1) {
+      const x = random() * 256;
+      const y = random() * 256;
+      context.globalAlpha = 0.28;
+      context.strokeStyle = palette.dark;
+      context.lineWidth = 1;
+      context.beginPath();
+      context.moveTo(x, y);
+      context.lineTo(x + 3 + random() * 16, y - 2 - random() * 5);
+      context.stroke();
+    }
+  } else if (kind === "fabric") {
+    context.globalAlpha = 0.12;
+    context.strokeStyle = palette.dark;
+    context.lineWidth = 1;
+    for (let offset = 0; offset < 256; offset += 8) {
+      context.beginPath();
+      context.moveTo(offset, 0);
+      context.lineTo(offset, 256);
+      context.moveTo(0, offset);
+      context.lineTo(256, offset);
+      context.stroke();
+    }
+  }
+  context.globalAlpha = 1;
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(repeatX, repeatY);
+  texture.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 4);
+  return texture;
+}
+
+const surfaceTextures = {
+  ground: createSurfaceTexture("ground", 10, 10),
+  wood: createSurfaceTexture("wood", 1.5, 1.5),
+  metal: createSurfaceTexture("metal", 1.5, 1.5),
+  fabric: createSurfaceTexture("fabric", 2, 2),
+  concrete: createSurfaceTexture("concrete", 2, 2),
+};
+
 const ground = new THREE.Mesh(
   new THREE.PlaneGeometry(world.size, world.size),
-  new THREE.MeshStandardMaterial({ color: "#46513b", roughness: 1 }),
+  new THREE.MeshStandardMaterial({ map: surfaceTextures.ground, roughness: 1 }),
 );
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
@@ -900,18 +983,59 @@ function refreshHeldItems() {
   const mainItem = slots[player.activeSlot]?.item;
   const addHeld = (group, item) => {
     if (!item) return;
-    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.45), new THREE.MeshStandardMaterial({ color: "#493828" }));
-    handle.position.set(0, -0.07, 0);
-    group.add(handle);
     if (item.ranged === "bow") {
-      const bow = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.82, 0.08), new THREE.MeshStandardMaterial({ color: "#76502f" }));
-      bow.position.set(0, 0.1, -0.18);
-      group.add(bow);
+      const bowCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, -0.42, -0.18),
+        new THREE.Vector3(0.12, -0.27, -0.14),
+        new THREE.Vector3(0.16, 0, -0.11),
+        new THREE.Vector3(0.12, 0.27, -0.14),
+        new THREE.Vector3(0, 0.42, -0.18),
+      ]);
+      const bow = new THREE.Mesh(
+        new THREE.TubeGeometry(bowCurve, 20, 0.022, 7, false),
+        new THREE.MeshStandardMaterial({ color: "#76502f", roughness: 0.78 }),
+      );
+      const bowStringGeometry = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, -0.4, -0.18),
+        new THREE.Vector3(0, 0.4, -0.18),
+      ]);
+      const bowString = new THREE.Line(bowStringGeometry, new THREE.LineBasicMaterial({ color: "#d0c8a9" }));
+      const grip = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.045, 0.055, 0.17, 8),
+        new THREE.MeshStandardMaterial({ color: "#493828", roughness: 0.82 }),
+      );
+      group.add(bow, bowString, grip);
+      grip.position.set(0.02, 0, -0.1);
     } else if (item.ranged === "crossbow") {
-      const crossbow = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.12, 0.22), new THREE.MeshStandardMaterial({ color: "#55432e" }));
-      crossbow.position.set(0, 0.12, -0.2);
-      group.add(crossbow);
+      const stock = new THREE.Mesh(
+        new THREE.BoxGeometry(0.13, 0.13, 0.5),
+        new THREE.MeshStandardMaterial({ color: "#55432e", roughness: 0.8 }),
+      );
+      const limbCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.4, 0.13, -0.18),
+        new THREE.Vector3(-0.2, 0.23, -0.18),
+        new THREE.Vector3(0, 0.25, -0.18),
+        new THREE.Vector3(0.2, 0.23, -0.18),
+        new THREE.Vector3(0.4, 0.13, -0.18),
+      ]);
+      const limbs = new THREE.Mesh(
+        new THREE.TubeGeometry(limbCurve, 16, 0.035, 6, false),
+        new THREE.MeshStandardMaterial({ color: "#6d7774", metalness: 0.45, roughness: 0.58 }),
+      );
+      const stringGeometry = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(-0.39, 0.13, -0.18),
+        new THREE.Vector3(0.39, 0.13, -0.18),
+      ]);
+      const string = new THREE.Line(stringGeometry, new THREE.LineBasicMaterial({ color: "#d0c8a9" }));
+      stock.position.set(0, 0.04, -0.12);
+      group.add(stock, limbs, string);
     } else if (item.type === "weapon") {
+      const handle = new THREE.Mesh(
+        new THREE.BoxGeometry(0.07, 0.07, 0.45),
+        new THREE.MeshStandardMaterial({ color: "#493828", roughness: 0.82 }),
+      );
+      handle.position.set(0, -0.07, 0);
+      group.add(handle);
       const blade = new THREE.Mesh(new THREE.BoxGeometry(0.12, item.name === "Hatchet" ? 0.34 : 0.82, 0.06), new THREE.MeshStandardMaterial({ color: "#9b9d8c", metalness: 0.55, roughness: 0.45 }));
       blade.position.set(0.03, 0.32, -0.15);
       group.add(blade);
@@ -921,8 +1045,10 @@ function refreshHeldItems() {
       group.add(held);
     }
   };
-  mainHandModel.position.set(0.42, -0.34, -0.72);
-  offHandModel.position.set(-0.42, -0.34, -0.72);
+  mainHandModel.position.set(mainItem?.ranged ? 0.36 : 0.42, mainItem?.ranged ? -0.3 : -0.34, mainItem?.ranged ? -0.9 : -0.72);
+  offHandModel.position.set(player.offhand?.ranged ? -0.36 : -0.42, player.offhand?.ranged ? -0.3 : -0.34, player.offhand?.ranged ? -0.9 : -0.72);
+  mainHandModel.scale.setScalar(mainItem?.ranged ? 0.72 : 1);
+  offHandModel.scale.setScalar(player.offhand?.ranged ? 0.72 : 1);
   mainHandModel.visible = raidActive && Boolean(mainItem);
   offHandModel.visible = raidActive && Boolean(player.offhand);
   addHeld(mainHandModel, mainItem);
@@ -930,9 +1056,14 @@ function refreshHeldItems() {
 }
 
 function box(x, y, z, width, height, depth, color, options = {}) {
+  const material = new THREE.MeshStandardMaterial({
+    color,
+    roughness: options.roughness ?? 0.92,
+    ...(options.texture ? { map: surfaceTextures[options.texture] } : {}),
+  });
   const mesh = new THREE.Mesh(
     new THREE.BoxGeometry(width, height, depth),
-    new THREE.MeshStandardMaterial({ color, roughness: 0.92 }),
+    material,
   );
   mesh.position.set(x, y, z);
   mesh.castShadow = true;
@@ -943,10 +1074,14 @@ function box(x, y, z, width, height, depth, color, options = {}) {
   return mesh;
 }
 
-function cylinder(x, y, z, radiusTop, radiusBottom, height, color) {
+function cylinder(x, y, z, radiusTop, radiusBottom, height, color, options = {}) {
   const mesh = new THREE.Mesh(
     new THREE.CylinderGeometry(radiusTop, radiusBottom, height, 7),
-    new THREE.MeshStandardMaterial({ color, roughness: 1 }),
+    new THREE.MeshStandardMaterial({
+      color,
+      roughness: options.roughness ?? 1,
+      ...(options.texture ? { map: surfaceTextures[options.texture] } : {}),
+    }),
   );
   mesh.position.set(x, y, z);
   mesh.castShadow = true;
@@ -956,7 +1091,7 @@ function cylinder(x, y, z, radiusTop, radiusBottom, height, color) {
 }
 
 function addTree(x, z, scale = 1) {
-  const trunk = cylinder(x, 1.3 * scale, z, 0.2 * scale, 0.34 * scale, 2.6 * scale, "#534533");
+  const trunk = cylinder(x, 1.3 * scale, z, 0.2 * scale, 0.34 * scale, 2.6 * scale, "#76593d", { texture: "wood" });
   colliders.push({ x, z, halfWidth: 0.28 * scale, halfDepth: 0.28 * scale, mesh: trunk });
   const canopy = new THREE.Mesh(
     new THREE.ConeGeometry(1.5 * scale, 3.4 * scale, 7),
@@ -970,16 +1105,16 @@ function addTree(x, z, scale = 1) {
 function addBuilding(x, z, width, depth, color) {
   const wall = 0.36;
   const doorWidth = 1.8;
-  box(x, 0.12, z, width, 0.24, depth, "#484b3d");
-  box(x, 1.8, z - depth / 2, width, 3.6, wall, color, { collidable: true });
-  box(x - width / 2 + wall / 2, 1.8, z, wall, 3.6, depth, color, { collidable: true });
-  box(x + width / 2 - wall / 2, 1.8, z, wall, 3.6, depth, color, { collidable: true });
+  box(x, 0.12, z, width, 0.24, depth, "#484b3d", { texture: "concrete" });
+  box(x, 1.8, z - depth / 2, width, 3.6, wall, color, { collidable: true, texture: "concrete" });
+  box(x - width / 2 + wall / 2, 1.8, z, wall, 3.6, depth, color, { collidable: true, texture: "concrete" });
+  box(x + width / 2 - wall / 2, 1.8, z, wall, 3.6, depth, color, { collidable: true, texture: "concrete" });
   const frontZ = z + depth / 2;
   const frontPiece = (width - doorWidth) / 2;
-  box(x - (doorWidth + frontPiece) / 2, 1.8, frontZ, frontPiece, 3.6, wall, color, { collidable: true });
-  box(x + (doorWidth + frontPiece) / 2, 1.8, frontZ, frontPiece, 3.6, wall, color, { collidable: true });
-  box(x, 3.25, frontZ, doorWidth, 0.7, wall, color, { collidable: true });
-  box(x, 3.75, z, width + 0.8, 0.35, depth + 0.8, "#393d31");
+  box(x - (doorWidth + frontPiece) / 2, 1.8, frontZ, frontPiece, 3.6, wall, color, { collidable: true, texture: "concrete" });
+  box(x + (doorWidth + frontPiece) / 2, 1.8, frontZ, frontPiece, 3.6, wall, color, { collidable: true, texture: "concrete" });
+  box(x, 3.25, frontZ, doorWidth, 0.7, wall, color, { collidable: true, texture: "concrete" });
+  box(x, 3.75, z, width + 0.8, 0.35, depth + 0.8, "#393d31", { texture: "wood" });
   const windowMaterial = new THREE.MeshStandardMaterial({ color: "#555640", roughness: 0.4 });
   for (const side of [-1, 1]) {
     const window = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.55, 0.07), windowMaterial);
@@ -988,13 +1123,145 @@ function addBuilding(x, z, width, depth, color) {
   }
 }
 
+function containerPart(group, geometry, material, x, y, z, castShadow = false) {
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = castShadow;
+  mesh.receiveShadow = castShadow;
+  group.add(mesh);
+  return mesh;
+}
+
+function containerLabelTexture(text, background) {
+  const cacheKey = `${text}:${background}`;
+  if (containerLabelTextures.has(cacheKey)) return containerLabelTextures.get(cacheKey);
+  const canvas = document.createElement("canvas");
+  canvas.width = 384;
+  canvas.height = 128;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Could not create container label texture.");
+  context.fillStyle = background;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.strokeStyle = "#182019";
+  context.lineWidth = 10;
+  context.strokeRect(5, 5, canvas.width - 10, canvas.height - 10);
+  context.fillStyle = "#182019";
+  context.font = "800 54px monospace";
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillText(text, canvas.width / 2, canvas.height / 2);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 4);
+  containerLabelTextures.set(cacheKey, texture);
+  return texture;
+}
+
 function addContainer(x, z, name, duration, color, lootCount) {
-  const mesh = box(x, 0.55, z, 1.35, 1.05, 0.9, color, { collidable: true });
-  const lid = box(x, 1.1, z, 1.4, 0.12, 0.95, "#272a22");
-  const label = box(x, 0.55, z + 0.466, 0.42, 0.19, 0.025, "#c2cf9a");
-  mesh.userData.container = true;
+  const lowerName = name.toLowerCase();
+  const isBarrel = lowerName.includes("barrel");
+  const isDuffel = lowerName.includes("duffel");
+  const isSafe = lowerName.includes("safe");
+  const isMedical = lowerName.includes("med");
+  const isMilitary = lowerName.includes("military");
+  const isToolbox = lowerName.includes("tool");
+  const textureKind = isDuffel ? "fabric" : isBarrel || (!isSafe && !isMilitary && !isToolbox) ? "wood" : "metal";
+  const root = new THREE.Group();
+  root.position.set(x, 0, z);
+
+  const bodyMaterial = new THREE.MeshStandardMaterial({
+    color,
+    map: surfaceTextures[textureKind],
+    metalness: textureKind === "metal" ? 0.42 : 0.02,
+    roughness: textureKind === "metal" ? 0.68 : 0.9,
+  });
+  const trimMaterial = new THREE.MeshStandardMaterial({
+    color: isMedical ? "#b9bca9" : "#353d35",
+    map: surfaceTextures.metal,
+    metalness: 0.55,
+    roughness: 0.58,
+  });
+  const lidMaterial = new THREE.MeshStandardMaterial({
+    color: isBarrel || isDuffel ? color : "#626a58",
+    map: surfaceTextures[textureKind],
+    roughness: 0.8,
+  });
+  const labelText = isSafe ? (lowerName.includes("vault") ? "VAULT" : "SAFE")
+    : isMedical ? "MED" : isMilitary ? "MIL" : isToolbox ? "TOOLS" : isDuffel ? "GEAR" : isBarrel ? "SUPPLY" : "CRATE";
+  const labelMaterial = new THREE.MeshStandardMaterial({
+    map: containerLabelTexture(labelText, isMedical ? "#efb3a5" : "#c5d0ac"),
+    roughness: 0.85,
+  });
+  let lid;
+  let halfWidth;
+  let halfDepth;
+  let labelZ;
+
+  if (isBarrel) {
+    containerPart(root, new THREE.CylinderGeometry(0.54, 0.61, 0.96, 14), bodyMaterial, 0, 0.56, 0, true);
+    lid = containerPart(root, new THREE.CylinderGeometry(0.55, 0.55, 0.1, 14), lidMaterial, 0, 1.08, 0, true);
+    for (const y of [0.3, 0.78]) {
+      const band = containerPart(root, new THREE.TorusGeometry(y < 0.5 ? 0.585 : 0.55, 0.035, 6, 18), trimMaterial, 0, y, 0);
+      band.rotation.x = Math.PI / 2;
+    }
+    halfWidth = 0.62;
+    halfDepth = 0.62;
+    labelZ = 0.59;
+  } else if (isDuffel) {
+    const body = containerPart(root, new THREE.CapsuleGeometry(0.34, 0.72, 4, 10), bodyMaterial, 0, 0.48, 0, true);
+    body.rotation.z = Math.PI / 2;
+    lid = containerPart(root, new THREE.BoxGeometry(0.78, 0.075, 0.08), trimMaterial, 0, 0.75, 0);
+    for (const xOffset of [-0.3, 0.3]) {
+      containerPart(root, new THREE.BoxGeometry(0.08, 0.55, 0.72), trimMaterial, xOffset, 0.49, 0);
+    }
+    halfWidth = 0.8;
+    halfDepth = 0.4;
+    labelZ = 0.37;
+  } else if (isSafe) {
+    containerPart(root, new THREE.BoxGeometry(1.25, 1.12, 0.98), bodyMaterial, 0, 0.59, 0, true);
+    lid = containerPart(root, new THREE.BoxGeometry(1.04, 0.9, 0.065), lidMaterial, 0, 0.59, 0.525, true);
+    const dial = containerPart(root, new THREE.CylinderGeometry(0.12, 0.12, 0.08, 16), trimMaterial, 0.2, 0.62, 0.59);
+    dial.rotation.x = Math.PI / 2;
+    containerPart(root, new THREE.BoxGeometry(0.24, 0.045, 0.035), trimMaterial, -0.12, 0.62, 0.59);
+    for (const xOffset of [-0.42, 0.42]) {
+      for (const yOffset of [-0.34, 0.34]) {
+        containerPart(root, new THREE.SphereGeometry(0.035, 8, 6), trimMaterial, xOffset, 0.59 + yOffset, 0.57);
+      }
+    }
+    halfWidth = 0.65;
+    halfDepth = 0.52;
+    labelZ = 0.57;
+  } else {
+    const width = isToolbox ? 1.45 : 1.35;
+    const height = isToolbox ? 0.68 : 1.02;
+    const depth = isToolbox ? 0.8 : 0.9;
+    containerPart(root, new THREE.BoxGeometry(width, height, depth), bodyMaterial, 0, height / 2 + 0.04, 0, true);
+    lid = containerPart(root, new THREE.BoxGeometry(width + 0.08, 0.13, depth + 0.08), lidMaterial, 0, height + 0.12, 0, true);
+    for (const xOffset of [-width * 0.36, width * 0.36]) {
+      containerPart(root, new THREE.BoxGeometry(0.08, height + 0.1, depth + 0.06), trimMaterial, xOffset, height / 2 + 0.04, 0);
+    }
+    if (isToolbox) {
+      for (const xOffset of [-0.22, 0.22]) {
+        containerPart(root, new THREE.BoxGeometry(0.07, 0.18, 0.07), trimMaterial, xOffset, height + 0.25, 0);
+      }
+      containerPart(root, new THREE.BoxGeometry(0.5, 0.07, 0.07), trimMaterial, 0, height + 0.34, 0);
+    } else {
+      containerPart(root, new THREE.BoxGeometry(0.16, height * 0.7, 0.06), trimMaterial, 0, height / 2 + 0.04, depth / 2 + 0.04);
+    }
+    halfWidth = width / 2 + 0.04;
+    halfDepth = depth / 2 + 0.04;
+    labelZ = depth / 2 + 0.045;
+  }
+
+  const label = containerPart(root, new THREE.BoxGeometry(0.56, 0.23, 0.035), labelMaterial, 0, 0.62, labelZ);
+  if (isMedical) {
+    const crossMaterial = new THREE.MeshStandardMaterial({ color: "#b63330", roughness: 0.62 });
+    containerPart(root, new THREE.BoxGeometry(0.09, 0.36, 0.035), crossMaterial, -0.43, 0.62, labelZ);
+    containerPart(root, new THREE.BoxGeometry(0.3, 0.09, 0.035), crossMaterial, -0.43, 0.62, labelZ);
+  }
+
   const container = {
-    mesh,
+    mesh: root,
     name,
     duration,
     loot: Array.from({ length: lootCount }, () => ({ ...itemCatalog[Math.floor(Math.random() * itemCatalog.length)] })),
@@ -1002,14 +1269,15 @@ function addContainer(x, z, name, duration, color, lootCount) {
     revealed: false,
     label,
     lid,
-    requiresKey: name.toLowerCase().includes("safe"),
-    keyRequired: name.toLowerCase().includes("vault") ? "Vault Key" : "Safe Key",
-    spawnChance: name.toLowerCase().includes("vault") ? 0.35 : name.toLowerCase().includes("safe") ? 0.82 : 0.72,
+    requiresKey: isSafe,
+    keyRequired: lowerName.includes("vault") ? "Vault Key" : "Safe Key",
+    spawnChance: lowerName.includes("vault") ? 0.35 : isSafe ? 0.82 : 0.72,
   };
-  mesh.userData.data = container;
-  label.userData.container = true;
-  label.userData.data = container;
-  interactables.push(mesh, label);
+  root.userData.container = true;
+  root.userData.data = container;
+  scene.add(root);
+  colliders.push({ x, z, halfWidth, halfDepth, mesh: root });
+  interactables.push(root);
   worldContainers.push(container);
 }
 
@@ -1054,10 +1322,10 @@ function disposeObject3D(root) {
 }
 
 // Boundary walls and the two extraction gates are fixed for this prototype raid.
-box(0, 2, -world.half, world.size, 4, 1, "#555c49");
-box(0, 2, world.half, world.size, 4, 1, "#555c49");
-box(-world.half, 2, 0, 1, 4, world.size, "#555c49");
-box(world.half, 2, 0, 1, 4, world.size, "#555c49");
+box(0, 2, -world.half, world.size, 4, 1, "#555c49", { texture: "concrete" });
+box(0, 2, world.half, world.size, 4, 1, "#555c49", { texture: "concrete" });
+box(-world.half, 2, 0, 1, 4, world.size, "#555c49", { texture: "concrete" });
+box(world.half, 2, 0, 1, 4, world.size, "#555c49", { texture: "concrete" });
 addExtraction(-37, -world.half + 0.5, 1);
 addExtraction(37, -world.half + 0.5, 1);
 
@@ -1171,6 +1439,7 @@ function resetRaidWorld(mode) {
     disposeObject3D(trap.mesh);
   }
   placedTraps.length = 0;
+  clearProjectiles();
   const sideName = ["north", "south", "east", "west"][Math.floor(Math.random() * 4)];
   const sideData = {
     north: { vertical: false, sign: -1, fixed: -world.half + 0.5, locations: [-37, 37] },
@@ -1481,6 +1750,7 @@ function returnToHideout(extracted, message) {
     if (profile.ownsHolding && !profile.stash.some((item) => item.type === "holding")) storeInStash(makeItem("Bag of Holding"));
   }
   raidActive = false;
+  clearProjectiles();
   refreshHeldItems();
   for (const id of ["inventory-screen", "container-screen", "map-screen", "field-quest-screen"]) {
     $(`#${id}`).classList.add("hidden");
@@ -1528,6 +1798,7 @@ function renderQuickbar() {
     const element = document.createElement("div");
     element.className = `quick-slot${player.activeSlot === index ? " active" : ""}`;
     element.dataset.slot = `${index + 1}`;
+    element.dataset.kind = slot.kind;
     const defaultName = slot.kind === "map" ? "Field Map" : slot.kind === "quest" ? "Quest Log" : slot.kind.toUpperCase();
     const defaultIcon = slot.kind === "utility" ? "⌑" : slot.kind === "food" ? "◒" : slot.kind === "healing" ? "✚" : slot.kind === "map" ? "⌖" : slot.kind === "quest" ? "≡" : "·";
     const number = document.createElement("span");
@@ -1752,13 +2023,19 @@ function useItem(item, consume) {
     consume();
     showToast("DAMAGE POTION · 30 SECONDS");
   } else if (item.type === "explosive") {
-    for (const enemy of [...enemies]) {
-      if (enemy.position.distanceTo(player.position) > 8 || !hasLineOfSight(player.position, enemy.position)) continue;
-      enemy.userData.health -= item.damage * player.damageMultiplier;
-      if (enemy.userData.health <= 0) killEnemy(enemy);
-    }
+    const direction = camera.getWorldDirection(new THREE.Vector3());
+    const velocity = direction.multiplyScalar(13);
+    velocity.y += 4.5;
+    launchProjectile({
+      origin: camera.position.clone().addScaledVector(direction.clone().normalize(), 0.55),
+      direction,
+      initialVelocity: velocity,
+      damage: item.damage * player.damageMultiplier,
+      playerOwned: true,
+      type: "explosive",
+    });
     consume();
-    showToast("EXPLOSIVE DETONATED");
+    showToast("EXPLOSIVE THROWN");
   } else if (item.type === "weapon") {
     showToast(`${item.name.toUpperCase()} READY`);
   } else if (item.type === "armor") {
@@ -2054,6 +2331,184 @@ function killEnemy(enemy, killer = "player") {
   }
 }
 
+function launchProjectile({
+  origin,
+  direction,
+  damage,
+  playerOwned = false,
+  targetEnemy = null,
+  targetPlayer = false,
+  sourceEnemy = null,
+  crossbow = false,
+  initialVelocity = null,
+  type = "arrow",
+}) {
+  const mesh = new THREE.Group();
+  if (type === "explosive") {
+    const shell = new THREE.Mesh(
+      new THREE.SphereGeometry(0.16, 10, 8),
+      new THREE.MeshStandardMaterial({ color: "#806c42", roughness: 0.68, metalness: 0.28 }),
+    );
+    const band = new THREE.Mesh(
+      new THREE.TorusGeometry(0.16, 0.025, 5, 12),
+      new THREE.MeshStandardMaterial({ color: "#c0a04a", metalness: 0.65, roughness: 0.45 }),
+    );
+    band.rotation.x = Math.PI / 2;
+    mesh.add(shell, band);
+  } else {
+    const shaftMaterial = new THREE.MeshStandardMaterial({ color: crossbow ? "#6d7774" : "#795331", roughness: 0.72, metalness: crossbow ? 0.55 : 0.05 });
+    const tipMaterial = new THREE.MeshStandardMaterial({ color: "#c5c7b6", roughness: 0.4, metalness: 0.7 });
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.025, 0.64, 6), shaftMaterial);
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.18, 6), tipMaterial);
+    shaft.position.y = -0.02;
+    tip.position.y = 0.38;
+    mesh.add(shaft, tip);
+  }
+  const velocity = initialVelocity?.clone() ?? direction.clone().normalize().multiplyScalar(crossbow ? 42 : 34);
+  mesh.position.copy(origin);
+  if (type !== "explosive") mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), velocity.clone().normalize());
+  scene.add(mesh);
+  projectiles.push({
+    mesh,
+    type,
+    velocity,
+    damage,
+    playerOwned,
+    targetEnemy,
+    targetPlayer,
+    sourceEnemy,
+    age: 0,
+    fuse: type === "explosive" ? 1.8 : Infinity,
+    gravity: type === "explosive" ? 14 : 0,
+    traveled: 0,
+    maxDistance: type === "explosive" ? 32 : 48,
+  });
+}
+
+function segmentPointHit(start, end, point, radius) {
+  const segment = end.clone().sub(start);
+  const lengthSquared = segment.lengthSq();
+  const progress = lengthSquared ? THREE.MathUtils.clamp(point.clone().sub(start).dot(segment) / lengthSquared, 0, 1) : 0;
+  const closest = start.clone().addScaledVector(segment, progress);
+  return closest.distanceToSquared(point) <= radius * radius ? progress : null;
+}
+
+function removeProjectile(index) {
+  const [projectile] = projectiles.splice(index, 1);
+  if (!projectile) return;
+  scene.remove(projectile.mesh);
+  disposeObject3D(projectile.mesh);
+}
+
+function clearProjectiles() {
+  for (let index = projectiles.length - 1; index >= 0; index -= 1) removeProjectile(index);
+}
+
+function detonateExplosive(position, damage, playerOwned) {
+  for (const enemy of [...enemies]) {
+    const target = enemy.position.clone().add(new THREE.Vector3(0, 1, 0));
+    if (target.distanceTo(position) > 8 || !hasLineOfSight(position, target)) continue;
+    enemy.userData.health -= damage;
+    if (enemy.userData.health <= 0) killEnemy(enemy, playerOwned ? "player" : "npc");
+  }
+}
+
+function updateProjectiles(delta) {
+  const blockers = colliders.filter(({ mesh }) => mesh.visible).map(({ mesh }) => mesh);
+  for (let index = projectiles.length - 1; index >= 0; index -= 1) {
+    const projectile = projectiles[index];
+    if (projectile.targetEnemy && !enemies.includes(projectile.targetEnemy)) {
+      removeProjectile(index);
+      continue;
+    }
+    projectile.age += delta;
+    if (projectile.type === "explosive" && projectile.age >= projectile.fuse) {
+      detonateExplosive(projectile.mesh.position, projectile.damage, projectile.playerOwned);
+      removeProjectile(index);
+      continue;
+    }
+    if (projectile.gravity) projectile.velocity.y -= projectile.gravity * delta;
+    const direction = projectile.velocity.clone().normalize();
+    const stepLength = Math.min(projectile.velocity.length() * delta, projectile.maxDistance - projectile.traveled);
+    const start = projectile.mesh.position.clone();
+    const end = start.clone().addScaledVector(direction, stepLength);
+    projectileRaycaster.set(start, direction);
+    projectileRaycaster.far = stepLength;
+    const obstruction = projectileRaycaster.intersectObjects(blockers, true)[0];
+    let impactDistance = obstruction?.distance ?? stepLength;
+    let groundHit = false;
+    if (projectile.type === "explosive" && end.y <= 0.16 && start.y > 0.16) {
+      const progress = (start.y - 0.16) / (start.y - end.y);
+      const groundDistance = progress * stepLength;
+      if (groundDistance < impactDistance) {
+        impactDistance = groundDistance;
+        groundHit = true;
+      }
+    }
+    let hitEnemy = null;
+    let hitProgress = Infinity;
+
+    for (const enemy of enemies) {
+      if (enemy === projectile.sourceEnemy) continue;
+      const progress = segmentPointHit(start, end, enemy.position.clone().add(new THREE.Vector3(0, 1.05, 0)), 0.48);
+      if (progress !== null && progress * stepLength <= impactDistance && progress < hitProgress) {
+        hitEnemy = enemy;
+        hitProgress = progress;
+      }
+    }
+
+    const playerProgress = projectile.targetPlayer
+      ? segmentPointHit(start, end, player.position, 0.52)
+      : null;
+    if (playerProgress !== null && playerProgress * stepLength <= impactDistance && playerProgress < hitProgress) {
+      takeDamage(projectile.damage);
+      showToast("HIT BY HOSTILE PROJECTILE");
+      removeProjectile(index);
+      if (gameOver) return;
+      continue;
+    }
+
+    if (projectile.type === "explosive" && (obstruction || hitEnemy || projectile.traveled + stepLength >= projectile.maxDistance)) {
+      const impact = start.clone().addScaledVector(direction, hitEnemy ? hitProgress * stepLength : impactDistance);
+      detonateExplosive(impact, projectile.damage, projectile.playerOwned);
+      removeProjectile(index);
+      continue;
+    }
+
+    if (groundHit) {
+      projectile.mesh.position.copy(start.clone().addScaledVector(direction, impactDistance));
+      projectile.mesh.position.y = 0.16;
+      projectile.traveled += impactDistance;
+      projectile.velocity.y = Math.abs(projectile.velocity.y) * 0.28;
+      projectile.velocity.x *= 0.62;
+      projectile.velocity.z *= 0.62;
+      continue;
+    }
+
+    if (hitEnemy) {
+      hitEnemy.userData.health -= projectile.damage;
+      if (hitEnemy.userData.health <= 0) killEnemy(hitEnemy, projectile.playerOwned ? "player" : "npc");
+      removeProjectile(index);
+      continue;
+    }
+
+    if (obstruction) {
+      removeProjectile(index);
+      continue;
+    }
+
+    projectile.mesh.position.copy(end);
+    projectile.traveled += stepLength;
+    if (projectile.type !== "explosive") {
+      projectile.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
+    } else {
+      projectile.mesh.rotation.x += delta * 7;
+      projectile.mesh.rotation.z += delta * 9;
+    }
+    if (projectile.traveled >= projectile.maxDistance) removeProjectile(index);
+  }
+}
+
 function attack(hand = "main") {
   if (!player.alive || gameOver) return;
   const quickItem = slots[player.activeSlot]?.item;
@@ -2062,11 +2517,34 @@ function attack(hand = "main") {
     showToast("WEAPON BROKEN");
     return;
   }
-  if (hand === "main" && weapon && performance.now() < player.weaponReadyAt) {
+  if (weapon?.ranged && performance.now() < player.weaponReadyAt) {
     showToast("WEAPON NOT READY");
     return;
   }
   const target = getTarget(weapon?.ranged ? 45 : 4.5);
+  if (weapon?.ranged) {
+    let direction;
+    if (target?.type === "enemy") {
+      direction = target.object.position.clone().add(new THREE.Vector3(0, 1.05, 0)).sub(camera.position).normalize();
+    } else {
+      raycaster.setFromCamera(center, camera);
+      direction = raycaster.ray.direction.clone();
+    }
+    const upgradeDamage = weapon.upgrades?.includes("Sharpened") ? 1.25 : weapon.upgrades?.includes("Deadeye") ? 1.2 : 1;
+    const damage = weapon.damage * player.damageMultiplier * upgradeDamage;
+    launchProjectile({
+      origin: camera.position.clone().addScaledVector(direction, 0.55),
+      direction,
+      damage,
+      playerOwned: true,
+      crossbow: weapon.ranged === "crossbow",
+    });
+    if (weapon.currentDurability !== undefined) weapon.currentDurability = Math.max(0, weapon.currentDurability - 1);
+    player.weaponReadyAt = performance.now() + (weapon.ranged === "crossbow" ? 1600 : 650);
+    renderQuickbar();
+    showToast(weapon.ranged === "crossbow" ? "BOLT RELEASED" : "ARROW RELEASED");
+    return;
+  }
   if (target?.type === "enemy") {
     if (!hasLineOfSight(player.position, target.object.position)) {
       showToast("NO LINE OF SIGHT");
@@ -2080,7 +2558,6 @@ function attack(hand = "main") {
       weapon.currentDurability = Math.max(0, weapon.currentDurability - 1);
       renderQuickbar();
     }
-    if (weapon?.ranged) player.weaponReadyAt = performance.now() + (weapon.ranged === "crossbow" ? 1600 : 650);
     if (target.object.userData.health <= 0) killEnemy(target.object);
   } else {
     showToast("NO TARGET");
@@ -2222,7 +2699,21 @@ function updateEnemies(delta) {
     const range = enemy.userData.ranged ? 18 : 1.8;
     if (distance < range && hasLineOfSight(enemy.position, targetPosition) && enemy.userData.attackCooldown <= 0) {
       enemy.userData.attackCooldown = enemy.userData.crossbow ? 3.5 : enemy.userData.ranged ? 2.6 : 1.5;
-      if (targetEnemy) {
+      if (enemy.userData.ranged && (targetPlayer || targetEnemy)) {
+        const origin = enemy.position.clone().add(new THREE.Vector3(0, 1.35, 0));
+        const aimPoint = targetEnemy
+          ? targetEnemy.position.clone().add(new THREE.Vector3(0, 1.05, 0))
+          : targetPosition.clone();
+        launchProjectile({
+          origin,
+          direction: aimPoint.sub(origin),
+          damage: enemy.userData.damage,
+          targetEnemy,
+          targetPlayer: targetPlayer && !targetEnemy,
+          sourceEnemy: enemy,
+          crossbow: enemy.userData.crossbow,
+        });
+      } else if (targetEnemy) {
         targetEnemy.userData.health -= enemy.userData.damage;
         if (targetEnemy.userData.health <= 0) killEnemy(targetEnemy, "npc");
       } else if (targetPlayer) {
@@ -2254,18 +2745,24 @@ function hasLineOfSight(from, to, ignoredCollider = null) {
 }
 
 function update(delta) {
+  hudRefreshTimer += delta;
+  const refreshHud = hudRefreshTimer >= 0.1;
+  if (refreshHud) hudRefreshTimer %= 0.1;
   if (!raidActive || gameOver) {
-    drawMap($("#minimap"));
+    if (refreshHud) drawMap($("#minimap"));
     return;
   }
   raidTime -= delta;
-  $("#raid-clock").textContent = `${Math.max(0, Math.floor(raidTime / 60)).toString().padStart(2, "0")}:${Math.max(0, Math.floor(raidTime % 60)).toString().padStart(2, "0")}`;
+  if (refreshHud) {
+    $("#raid-clock").textContent = `${Math.max(0, Math.floor(raidTime / 60)).toString().padStart(2, "0")}:${Math.max(0, Math.floor(raidTime % 60)).toString().padStart(2, "0")}`;
+  }
   if (raidTime <= 0) {
     endRaid(false, "The raid timer ran out. You lost everything you were carrying.");
     return;
   }
   playerMovement(delta);
   updateEnemies(delta);
+  updateProjectiles(delta);
   if (gameOver) return;
   if (searchTimer > 0 && searchOrigin && player.position.distanceTo(searchOrigin) > 1.5) {
     searchTimer = 0;
@@ -2311,10 +2808,12 @@ function update(delta) {
     player.potionTime = Math.max(0, player.potionTime - delta);
     if (player.potionTime === 0) player.damageMultiplier = 1;
   }
-  updateVitals();
-  drawMap($("#minimap"));
-  if (!$("#map-screen").classList.contains("hidden")) drawMap($("#large-map"), true);
-  updateInteractionHint();
+  if (refreshHud) {
+    updateVitals();
+    drawMap($("#minimap"));
+    if (!$("#map-screen").classList.contains("hidden")) drawMap($("#large-map"), true);
+    updateInteractionHint();
+  }
 }
 
 function animate() {

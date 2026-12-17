@@ -22,14 +22,15 @@ Create a profile with a username and password, then sign in to return to that pr
 - Pack items from the stash and deploy as a scavenger (20 minutes) or a hostile (10 minutes, once every 7.5 minutes).
 - The map layout stays the same. Extraction gates, spawned containers, and their loot vary between raids. Both exits are on one randomly chosen edge; deployment starts by the opposite wall.
 - Search chests, barrels, medcrates, toolboxes, duffel bags, military crates, and keyed safes. Standard safes need a Safe Key; rare vault safes need a Vault Key. Search duration depends on the container; loot stays hidden until the timer finishes.
-- Fighting hostiles is lethal: bow hits deal about half an unarmored player's health, and a sword husk can kill an unarmored player in one hit. Armor reduces damage and wears down.
+- Fighting hostiles is lethal: hostile bow and crossbow shots can hit for about half an unarmored player's health, and a sword husk can kill an unarmored player in one hit. Armor reduces damage and wears down.
+- Bow and crossbow attacks use visible projectiles with a firing cooldown. Thrown explosives arc, bounce, and detonate after a short fuse.
 - Extracting takes 10 seconds. Extraction prevents NPC damage while the timer runs. Death or raid timeout loses carried items and unextracted cash; extraction moves carried loot and cash into the stash.
 - The Bag of Holding has a 1% military-crate drop chance. Its 27 pockets each open another 27-slot pack; its contents and ownership survive death.
 - Workbench levels unlock recipes. A found anvil can be installed to merge duplicate gear durability and upgrades. Keys can open safes or be sold.
 
-In hostile runs, fake survivors fight hostiles, loot containers, and retreat when outnumbered or badly hurt.
+In hostile runs, fake survivors fight hostiles, loot containers, and retreat when outnumbered or badly hurt. Hostiles group around buildings, not deployment edges.
 
-The map uses simple geometric buildings and NPCs as prototype art. The AI and combat are intentionally lightweight and offline; this is not a production-ready multiplayer or secure account service.
+The map uses original procedural surface textures and distinct crate, barrel, bag, toolbox, and safe silhouettes. The AI and combat are intentionally lightweight and offline; this is not a production-ready multiplayer or secure account service.
 
 ## Controls
 

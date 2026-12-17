@@ -65,11 +65,18 @@ button { font: inherit; }
 .you-dot { background: var(--lime); }.exit-dot { background: #ff746b; }
 
 .quickbar { position: absolute; z-index: 2; left: 50%; bottom: 58px; transform: translateX(-50%); display: flex; gap: 5px; padding: 7px; background: rgba(12,17,13,.8); border: 1px solid rgba(255,255,255,.12); }
-.quick-slot { position: relative; width: 53px; height: 57px; display: flex; flex-direction: column; justify-content: space-between; padding: 6px; background: rgba(91,101,83,.19); border: 1px solid rgba(228,235,219,.1); cursor: pointer; user-select: none; }
+.quick-slot { position: relative; width: 53px; height: 57px; display: flex; flex-direction: column; justify-content: space-between; padding: 6px; background: rgba(17,24,18,.94); border: 1px solid rgba(228,235,219,.22); cursor: pointer; user-select: none; }
 .quick-slot.active { border: 1px solid var(--lime); background: rgba(195,236,118,.12); box-shadow: 0 0 12px rgba(195,236,118,.1); }
-.slot-number { color: #8e978a; font: 9px "DM Mono", monospace; }
-.slot-icon { align-self: center; font-size: 18px; color: #d8ddce; line-height: 18px; }
-.slot-name { overflow: hidden; color: #bbc2b3; font: 7px "DM Mono", monospace; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+.slot-number { color: #d4dccd; font: 9px "DM Mono", monospace; }
+.slot-icon { align-self: center; font-size: 18px; color: #f0f4e8; line-height: 18px; text-shadow: 0 1px 3px #000; }
+.quick-slot[data-kind="food"] .slot-icon { color: #ffd27b; }
+.quick-slot[data-kind="healing"] .slot-icon { color: #ff9185; }
+.quick-slot[data-kind="utility"] .slot-icon { color: #8ed5d0; }
+.quick-slot[data-kind="weapon"] .slot-icon { color: #ffc17d; }
+.quick-slot[data-kind="map"] .slot-icon { color: #9bd5ff; }
+.quick-slot[data-kind="quest"] .slot-icon { color: #d2afff; }
+.slot-name { overflow: hidden; color: #e1e7da; font: 7px "DM Mono", monospace; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+.quick-slot:hover:not(.active) { border-color: rgba(195,236,118,.55); background: rgba(195,236,118,.08); }
 .slot-count { position: absolute; right: 5px; top: 4px; color: white; font: 8px "DM Mono", monospace; }
 .bottom-hint { position: absolute; z-index: 2; bottom: 20px; left: 50%; transform: translateX(-50%); color: rgba(222,228,216,.7); white-space: nowrap; font: 8px "DM Mono", monospace; letter-spacing: .6px; }
 kbd { display: inline-block; padding: 3px 4px; margin: 0 3px 0 8px; color: #e2e7dc; background: rgba(10,14,11,.75); border: 1px solid rgba(255,255,255,.22); border-radius: 2px; font: 8px "DM Mono", monospace; }
@@ -112,6 +119,7 @@ h1 { margin: 0; color: #edf0e7; font: 600 32px "Barlow Condensed", sans-serif; l
 .secondary-button { color: var(--lime); background: transparent; }
 .primary-button:hover { filter: brightness(1.08); }.secondary-button:hover { background: rgba(195,236,118,.1); }
 button:disabled { opacity: .42; cursor: not-allowed !important; }
+button:focus-visible, select:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
 .map-card { width: min(500px, calc(100vw - 32px)); }
 #large-map { display: block; width: min(420px, 100%); height: auto; margin: auto; border: 1px solid var(--line); }
 .result-card { width: min(430px, calc(100vw - 32px)); text-align: center; padding: 38px; }
