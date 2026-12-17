@@ -1120,7 +1120,7 @@ function createEnemy(x, z, ranged = false, options = {}) {
     ranged, armored: Boolean(options.armored), fakePlayer: Boolean(options.fakePlayer),
     crossbow: Boolean(options.crossbow),
     attackCooldown: Math.random() * 1.3, speed: options.fakePlayer ? 3.2 : ranged ? 1.7 : 2.35,
-    damage: options.sword ? 100 : ranged ? 50 : options.fakePlayer ? 26 : options.armored ? 40 : 16,
+    damage: options.sword ? 100 : ranged ? 50 : options.fakePlayer ? 26 : options.armored ? 40 : 18,
     sword: Boolean(options.sword),
     lootDelay: 25 + Math.random() * 25,
     inventory: [],
@@ -1217,16 +1217,32 @@ function resetRaidWorld(mode) {
     disposeObject3D(enemy);
   }
   enemies.length = 0;
-  const spawns = [
-    [-9,-18,true,{armored:true}], [31,16,false,{armored:true}], [-31,16,true,{}],
-    [11,-34,false,{}], [22,-9,false,{}], [-24,-21,false,{armored:true,sword:true}],
-    [34,-32,true,{crossbow:true}],
-    [4,20,true,{}], [34,-27,false,{}],
+  const camps = [
+    [
+      [-13.5, -14, true, { armored: true }],
+      [-13.5, -11, false, { sword: true }],
+      [-13.5, -8, true, {}],
+    ],
+    [
+      [21.5, -24, false, { armored: true }],
+      [21.5, -19, true, { crossbow: true }],
+    ],
+    [
+      [14.5, 9, true, {}],
+      [14.5, 17, false, { armored: true, sword: true }],
+    ],
+    [
+      [-5.5, 14, false, {}],
+      [-5.5, 20, true, { armored: true }],
+    ],
   ];
-  for (const [x, z, ranged, options] of spawns) createEnemy(x, z, ranged, mode === "hostile" ? { ...options, fakePlayer: false } : options);
+  for (const camp of camps) {
+    if (camp.some(([x, z]) => Math.hypot(x - player.position.x, z - player.position.z) < 26)) continue;
+    for (const [x, z, ranged, options] of camp) createEnemy(x, z, ranged, options);
+  }
   if (mode === "hostile") {
-    createEnemy(-20, -8, true, { fakePlayer: true });
-    createEnemy(19, -31, false, { fakePlayer: true, armored: true });
+    createEnemy(-1, -9, true, { fakePlayer: true });
+    createEnemy(2, 4, false, { fakePlayer: true, armored: true });
   }
 }
 
