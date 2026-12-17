@@ -22,6 +22,7 @@ const raycaster = new THREE.Raycaster();
 const center = new THREE.Vector2(0, 0);
 const usersKey = "huskt.local.users.v1";
 const saveKeyPrefix = "huskt.local.profile.";
+const slotKindOptions = ["any", "utility", "food", "healing", "weapon", "map", "quest"];
 const defaultSlotKinds = ["any", "any", "any", "utility", "food", "any", "healing", "map", "quest"];
 
 const player = {
@@ -188,7 +189,9 @@ function normalizeProfile(saved, username) {
     cash: Number.isFinite(saved.cash) ? Math.max(0, saved.cash) : 0,
     stash: Array.isArray(saved.stash) ? saved.stash : defaults.stash,
     loadout: Array.isArray(saved.loadout) ? saved.loadout : [],
-    slotKinds: Array.isArray(saved.slotKinds) && saved.slotKinds.length === 9 ? saved.slotKinds : defaults.slotKinds,
+    slotKinds: Array.isArray(saved.slotKinds) && saved.slotKinds.length === 9
+      ? saved.slotKinds.map((kind, index) => slotKindOptions.includes(kind) ? kind : defaults.slotKinds[index])
+      : defaults.slotKinds,
     quests: { ...defaults.quests, ...(saved.quests ?? {}) },
     stats: { ...defaults.stats, ...(saved.stats ?? {}) },
     holdingInventory: Array.isArray(saved.holdingInventory) ? saved.holdingInventory : [],
@@ -763,7 +766,6 @@ function renderFieldQuests() {
 function renderSlotSettings() {
   const host = $("#slot-settings");
   host.innerHTML = "";
-  const kinds = ["any", "utility", "food", "healing", "weapon", "armor", "map", "quest"];
   for (let index = 0; index < 9; index += 1) {
     const row = document.createElement("label");
     row.className = "slot-setting";
@@ -771,7 +773,7 @@ function renderSlotSettings() {
     title.textContent = `SLOT ${index + 1}`;
     const select = document.createElement("select");
     select.dataset.slot = `${index}`;
-    for (const kind of kinds) {
+    for (const kind of slotKindOptions) {
       const option = document.createElement("option");
       option.value = kind;
       option.textContent = kind.toUpperCase();
@@ -1242,7 +1244,12 @@ function showToast(message) {
 }
 
 function itemFitsSlot(item, slot) {
+  if (!canBeQuickSlotted(item)) return false;
   return slot.kind === "any" || slot.kind === item.type || (slot.kind === "healing" && item.type === "potion");
+}
+
+function canBeQuickSlotted(item) {
+  return !["armor", "backpack", "holding"].includes(item.type);
 }
 
 function addItem(item) {
@@ -1283,7 +1290,9 @@ function addItem(item) {
     return true;
   }
   const itemWithCount = { ...item, count: 1 };
-  let quickIndex = slots.findIndex((slot, index) => index < 7 && !slot.item && slot.kind === item.type);
+  let quickIndex = canBeQuickSlotted(item)
+    ? slots.findIndex((slot, index) => index < 7 && !slot.item && slot.kind === item.type)
+    : -1;
   if (quickIndex === -1) quickIndex = slots.findIndex((slot, index) => index < 7 && !slot.item && itemFitsSlot(item, slot));
   if ((item.type === "armor" || item.type === "backpack") && player.items.length < backpackCapacity()) player.items.push(itemWithCount);
   else if (quickIndex !== -1) slots[quickIndex].item = itemWithCount;
@@ -1580,7 +1589,7 @@ function renderInventory() {
         });
         actions.append(button);
       };
-      actionButton("QUICK SLOT", () => {
+      if (canBeQuickSlotted(item)) actionButton("QUICK SLOT", () => {
         const target = slots.findIndex((slot, slotIndex) => slotIndex < 7 && !slot.item && itemFitsSlot(item, slot));
         if (target === -1) return showToast("NO COMPATIBLE QUICK SLOT");
         slots[target].item = takeOne(player.items, index);
