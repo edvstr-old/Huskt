@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#111612" />
+    <title>HUSKT — Extraction Game</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <main id="game">
+      <canvas id="world" aria-label="First-person game world"></canvas>
+
+      <header class="topbar">
+        <div class="brand"><span class="brand-mark">H</span><span>HUSKT</span></div>
+        <div class="raid-state"><i></i><span id="raid-label">RAID IN PROGRESS</span></div>
+        <div id="raid-cash" class="raid-cash hidden">+$0</div>
+        <div class="raid-clock" id="raid-clock">20:00</div>
+        <button id="cave-button" class="cave-button hidden">CAVE <span>⌂</span></button>
+      </header>
+
+      <section class="vitals" aria-label="Player status">
+        <div class="vital-row">
+          <span class="vital-icon health-icon">✚</span>
+          <div class="vital-track"><div id="health-fill" class="vital-fill health-fill"></div></div>
+          <span id="health-value" class="vital-value">100</span>
+        </div>
+        <div class="vital-row">
+          <span class="vital-icon hunger-icon">◒</span>
+          <div class="vital-track"><div id="hunger-fill" class="vital-fill hunger-fill"></div></div>
+          <span id="hunger-value" class="vital-value">100</span>
+        </div>
+      </section>
+
+      <div class="crosshair" aria-hidden="true"><span></span><span></span></div>
+      <div id="toast" class="toast" aria-live="polite"></div>
+      <div id="interaction-hint" class="interaction-hint"></div>
+      <div id="extract-progress" class="extract-progress hidden">
+        <span>EXTRACTING</span>
+        <div class="extract-track"><div id="extract-fill"></div></div>
+        <small>Hold your ground for 10 seconds</small>
+      </div>
+
+      <aside class="minimap-panel">
+        <div class="panel-label">FIELD MAP <span>● LIVE</span></div>
+        <canvas id="minimap" width="180" height="180"></canvas>
+        <div class="map-legend"><span><i class="you-dot"></i> YOU</span><span><i class="exit-dot"></i> EXTRACT</span></div>
+      </aside>
+
+      <div class="quickbar" id="quickbar" aria-label="Quick slots"></div>
+      <div class="bottom-hint"><kbd>WASD</kbd> MOVE <kbd>SHIFT</kbd> SPRINT <kbd>E</kbd> INVENTORY <kbd>F</kbd> INTERACT <kbd>CLICK</kbd> ATTACK</div>
+
+      <section id="inventory-screen" class="modal hidden" aria-label="Inventory">
+        <div class="modal-card inventory-card">
+          <div class="modal-heading">
+            <div><p class="eyebrow">FIELD GEAR</p><h1>Inventory</h1></div>
+            <button class="close-button" data-close="inventory-screen" aria-label="Close inventory">×</button>
+          </div>
+          <div class="inventory-layout">
+            <div class="gear-column">
+              <p class="section-label">EQUIPPED</p>
+              <div class="gear-slots">
+                <div class="gear-slot" id="weapon-slot"><span>MAIN HAND</span><b>—</b></div>
+                <div class="gear-slot" id="offhand-slot"><span>OFF HAND</span><b>EMPTY</b></div>
+                <div class="gear-slot" id="head-slot"><span>HEAD</span><b>—</b></div>
+                <div class="gear-slot" id="body-slot"><span>BODY</span><b>—</b></div>
+                <div class="gear-slot" id="legs-slot"><span>LEGS</span><b>—</b></div>
+                <div class="gear-slot" id="feet-slot"><span>FEET</span><b>—</b></div>
+                <div class="gear-slot" id="backpack-slot"><span>BACKPACK</span><b>SMALL · 9</b></div>
+              </div>
+            </div>
+            <div class="pack-column">
+              <div class="pack-title"><p class="section-label">BACKPACK</p><span id="pack-count">0 / 9</span></div>
+              <div id="backpack-grid" class="backpack-grid"></div>
+              <button id="open-holding-button" class="secondary-button holding-open hidden">OPEN BAG OF HOLDING · 27 POCKETS</button>
+              <div id="holding-panel" class="holding-panel hidden">
+                <div class="pack-title"><p id="holding-title" class="section-label">BAG OF HOLDING</p><button id="holding-back" class="text-button">← MAIN PACK</button></div>
+                <div id="holding-grid" class="backpack-grid"></div>
+              </div>
+              <p class="inventory-note">Found gear is not safe until you extract.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="container-screen" class="modal hidden" aria-label="Container contents">
+        <div class="modal-card container-card">
+          <div class="modal-heading">
+            <div><p class="eyebrow">SCAVENGE</p><h1 id="container-title">Supply crate</h1></div>
+            <button class="close-button" data-close="container-screen" aria-label="Close container">×</button>
+          </div>
+          <p id="search-description" class="subtle-copy">Search the container for anything useful.</p>
+          <div id="search-progress-wrap" class="search-progress-wrap hidden">
+            <div class="progress-label"><span>SEARCHING</span><span id="search-seconds">0%</span></div>
+            <div class="extract-track"><div id="search-fill"></div></div>
+          </div>
+          <div id="container-items" class="container-items"></div>
+          <div class="container-actions">
+            <button id="search-button" class="primary-button">SEARCH CONTAINER</button>
+            <button id="collect-all-button" class="secondary-button hidden">COLLECT ALL</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="map-screen" class="modal hidden" aria-label="Map">
+        <div class="modal-card map-card">
+          <div class="modal-heading">
+            <div><p class="eyebrow">FIELD INTEL</p><h1>Map</h1></div>
+            <button class="close-button" data-close="map-screen" aria-label="Close map">×</button>
+          </div>
+          <canvas id="large-map" width="420" height="420"></canvas>
+          <p class="inventory-note">Your marker's line shows the direction you are facing.</p>
+        </div>
+      </section>
+
+      <section id="field-quest-screen" class="modal hidden" aria-label="Quest log">
+        <div class="modal-card container-card">
+          <div class="modal-heading">
+            <div><p class="eyebrow">FIELD CONTRACTS</p><h1>Quest Log</h1></div>
+            <button class="close-button" data-close="field-quest-screen" aria-label="Close quest log">×</button>
+          </div>
+          <div id="field-quest-list" class="item-list"></div>
+        </div>
+      </section>
+
+      <section id="result-screen" class="modal hidden" aria-live="polite">
+        <div class="modal-card result-card">
+          <p id="result-eyebrow" class="eyebrow">RAID REPORT</p>
+          <h1 id="result-title">Extracted</h1>
+          <p id="result-copy"></p>
+          <button id="restart-button" class="primary-button">DEPLOY AGAIN</button>
+        </div>
+      </section>
+
+      <section id="account-screen" class="modal" aria-label="Local account">
+        <div class="modal-card account-card">
+          <div class="brand account-brand"><span class="brand-mark">H</span><span>HUSKT</span></div>
+          <p class="eyebrow">OFFLINE PROFILE</p>
+          <h1 id="account-title">Create your account</h1>
+          <p class="subtle-copy">Your username and password stay in this browser. No email or server required.</p>
+          <form id="account-form">
+            <label>USERNAME<input id="account-username" name="username" autocomplete="username" minlength="3" maxlength="24" required /></label>
+            <label>PASSWORD<input id="account-password" name="password" type="password" autocomplete="current-password" minlength="8" required /></label>
+            <p id="account-error" class="form-error" aria-live="polite"></p>
+            <button id="account-submit" class="primary-button" type="submit">CREATE PROFILE</button>
+          </form>
+          <button id="account-mode-button" class="text-button" type="button">Already have a profile? Sign in</button>
+          <p class="inventory-note">This local profile is not synced or protected from someone with access to this browser.</p>
+        </div>
+      </section>
+
+      <section id="hideout-screen" class="modal hidden" aria-label="Cave hideout">
+        <div class="modal-card hideout-card">
+          <header class="hideout-header">
+            <div><p class="eyebrow">SAFE HOUSE · <span id="profile-name"></span></p><h1>Your Cave</h1></div>
+            <div class="hideout-resources"><span>WALLET</span><b id="wallet-value">$0</b><button id="signout-button" class="text-button">SIGN OUT</button></div>
+          </header>
+          <nav class="hideout-tabs" aria-label="Hideout stations">
+            <button class="base-tab active" data-tab="stash-panel">STASH</button>
+            <button class="base-tab" data-tab="workbench-panel">WORKBENCH</button>
+            <button class="base-tab" data-tab="trader-panel">SCRAPPY & SHOP</button>
+            <button class="base-tab" data-tab="quests-panel">QUESTS</button>
+            <button class="base-tab" data-tab="settings-panel">SETTINGS</button>
+          </nav>
+          <div class="hideout-scroll">
+            <section id="stash-panel" class="base-panel">
+              <div class="base-columns">
+                <div>
+                  <div class="panel-heading"><div><p class="section-label">INFINITE STORAGE</p><h2>Stash</h2></div><span id="stash-count"></span></div>
+                  <div id="stash-list" class="item-list"></div>
+                  <p class="inventory-note">Items in your cave are safe. Equip items to bring them into a raid.</p>
+                </div>
+                <div>
+                  <div class="panel-heading"><div><p class="section-label">RAID LOADOUT</p><h2>Pack for deployment</h2></div><span id="loadout-count"></span></div>
+                  <div id="loadout-list" class="item-list"></div>
+                  <div class="deploy-actions">
+                    <button class="primary-button deploy-button" data-mode="normal">DEPLOY AS SCAVENGER · 20 MIN</button>
+                    <button class="secondary-button deploy-button" data-mode="hostile">DEPLOY AS HOSTILE · 10 MIN</button>
+                    <small id="hostile-cooldown"></small>
+                  </div>
+                </div>
+              </div>
+              <div id="sell-prompt" class="sell-prompt hidden"></div>
+            </section>
+            <section id="workbench-panel" class="base-panel hidden">
+              <div class="panel-heading"><div><p class="section-label">CRAFTING & RESEARCH</p><h2>Workbench <span id="workbench-level"></span></h2></div></div>
+              <div class="upgrade-row"><div><b>UPGRADE WORKBENCH</b><small id="bench-upgrade-copy"></small></div><button id="upgrade-bench-button" class="primary-button"></button></div>
+              <div id="recipe-list" class="recipe-list"></div>
+              <div class="upgrade-row anvil-row"><div><b>Anvil upgrade</b><small id="anvil-copy">Find and extract an actual anvil to unlock durable repairs and item upgrades.</small></div><button id="anvil-button" class="secondary-button">INSTALL ANVIL</button></div>
+              <div id="anvil-list" class="recipe-list hidden"></div>
+            </section>
+            <section id="trader-panel" class="base-panel hidden">
+              <div class="base-columns">
+                <div><div class="panel-heading"><div><p class="section-label">SELL SAFELY</p><h2>Scrappy</h2></div></div><p class="subtle-copy">Choose an item to see its offer before you decide.</p><div id="scrappy-list" class="item-list"></div></div>
+                <div><div class="panel-heading"><div><p class="section-label">BUY WITH CASH</p><h2>Supply shop</h2></div></div><div id="shop-list" class="item-list"></div></div>
+              </div>
+            </section>
+            <section id="quests-panel" class="base-panel hidden">
+              <div class="panel-heading"><div><p class="section-label">CONTRACT BOARD</p><h2>Quests</h2></div></div>
+              <div id="quest-list" class="item-list"></div>
+            </section>
+            <section id="settings-panel" class="base-panel hidden">
+              <div class="panel-heading"><div><p class="section-label">PERSONALIZE YOUR KIT</p><h2>Quick-slot layout</h2></div></div>
+              <p class="subtle-copy">Choose the item type each quick slot prefers. The first three slots always accept anything.</p>
+              <div id="slot-settings" class="slot-settings"></div>
+              <button id="save-settings-button" class="primary-button">SAVE SLOT LAYOUT</button>
+              <p class="inventory-note">Map and quest slots default to 8 and 9; assign them elsewhere if you prefer.</p>
+            </section>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="./game.js"></script>
+  </body>
+</html>
